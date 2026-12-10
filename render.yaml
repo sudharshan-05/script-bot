@@ -1,0 +1,33 @@
+# Render blueprint (fallback deployment).
+# Free tier: no persistent disk, so /data resets on each deploy or restart.
+# Add a disk on a paid plan to keep the archive, logs and schedule state.
+services:
+  - type: web
+    name: reel-desk
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: APP_RUN_PIN
+        sync: false
+      - key: AGENT_REACH_CONFIG_B64
+        sync: false
+    # Paid plans only: uncomment to persist research, scripts and logs.
+    # disk:
+    #   name: reel-desk-data
+    #   mountPath: /data
+    #   sizeGB: 1

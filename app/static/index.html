@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#08080a" />
+    <title>Reel Desk — Tech News Agent</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </span>
+          <div class="brand-text">
+            <h1>Reel Desk</h1>
+            <p>Tech news → Reel scripts</p>
+          </div>
+        </div>
+
+        <div class="controls">
+          <div class="options">
+            <label class="mini" title="Ignore today's existing output and run again">
+              <input type="checkbox" id="opt-force" />
+              <span class="mini-track"><span class="mini-thumb"></span></span>
+              <span>Force Fresh Run</span>
+            </label>
+            <label class="mini" title="Send the scripts to Telegram when the run ends">
+              <input type="checkbox" id="opt-telegram" checked />
+              <span class="mini-track"><span class="mini-thumb"></span></span>
+              <span>Send to Telegram</span>
+            </label>
+          </div>
+
+          <button id="ignition" class="ignition" type="button" aria-pressed="false" title="Start a run">
+            <span class="ignition-socket">
+              <span class="ignition-cap"><span class="ignition-groove"></span></span>
+              <span class="ignition-led" id="led"></span>
+            </span>
+            <span class="ignition-text">
+              <span class="ignition-state" id="ignition-label">STANDBY</span>
+              <span class="ignition-sub">Flip to run</span>
+            </span>
+          </button>
+
+          <div class="schedule">
+            <label class="mini" title="Automatic daily run inside the server">
+              <input type="checkbox" id="opt-schedule" />
+              <span class="mini-track"><span class="mini-thumb"></span></span>
+              <span>Daily 13:00 IST</span>
+            </label>
+            <span class="hint" id="schedule-next">—</span>
+          </div>
+        </div>
+      </header>
+
+      <section class="tracker panel" aria-label="Live pipeline">
+        <div class="tracker-head">
+          <div class="readout">
+            <span class="readout-dot" id="run-dot"></span>
+            <span id="run-status">Ready</span>
+          </div>
+          <div class="tracker-actions">
+            <span class="meta" id="run-meta"></span>
+            <button id="console-toggle" class="ghost small" type="button" aria-expanded="false">Live console</button>
+          </div>
+        </div>
+
+        <ol class="steps" id="steps">
+          <li data-stage="collecting">
+            <span class="step-num">1</span>
+            <span class="step-body"><span class="step-name">Collect Sources</span><span class="step-sub">X · YouTube · HN</span></span>
+          </li>
+          <li data-stage="triaging">
+            <span class="step-num">2</span>
+            <span class="step-body"><span class="step-name">Triage &amp; Rank</span><span class="step-sub">Viral filter</span></span>
+          </li>
+          <li data-stage="writing">
+            <span class="step-num">3</span>
+            <span class="step-body"><span class="step-name">Write &amp; Polish</span><span class="step-sub">Reel scripts</span></span>
+          </li>
+          <li data-stage="delivering">
+            <span class="step-num">4</span>
+            <span class="step-body"><span class="step-name">Deliver</span><span class="step-sub">Telegram</span></span>
+          </li>
+        </ol>
+
+        <div class="console" id="console" hidden>
+          <div class="console-bar">
+            <span>Live research console</span>
+            <button id="console-clear" class="ghost tiny" type="button">Clear</button>
+          </div>
+          <pre id="console-log" aria-live="polite"></pre>
+        </div>
+      </section>
+
+      <div class="toolbar">
+        <nav class="tabs" role="tablist" aria-label="Workspace">
+          <button class="tab active" role="tab" data-tab="scripts" aria-selected="true">Reel Scripts</button>
+          <button class="tab" role="tab" data-tab="topics" aria-selected="false">Hot Topics</button>
+          <button class="tab" role="tab" data-tab="raw" aria-selected="false">Raw Research</button>
+        </nav>
+        <div class="toolbar-right">
+          <label class="date-wrap">
+            <span class="hint">Archive</span>
+            <select id="date-select" aria-label="Choose a date"></select>
+          </label>
+          <button id="refresh" class="ghost small" type="button">Refresh</button>
+        </div>
+      </div>
+
+      <main>
+        <section id="panel-scripts" class="viewport" role="tabpanel" aria-label="Reel scripts"></section>
+        <section id="panel-topics" class="viewport" role="tabpanel" aria-label="Hot topics" hidden></section>
+        <section id="panel-raw" class="viewport" role="tabpanel" aria-label="Raw research" hidden>
+          <div class="raw-toolbar">
+            <input id="raw-search" type="search" placeholder="Search titles, authors, text…" autocomplete="off" />
+            <div class="chips" id="raw-sources" role="group" aria-label="Filter by source">
+              <button class="chip active" data-source="all" type="button">All</button>
+              <button class="chip" data-source="X" type="button">X</button>
+              <button class="chip" data-source="YouTube" type="button">YouTube</button>
+              <button class="chip" data-source="HN" type="button">HN</button>
+              <button class="chip" data-source="GitHub" type="button">GitHub</button>
+              <button class="chip" data-source="Web" type="button">Web</button>
+            </div>
+            <span class="hint" id="raw-count"></span>
+          </div>
+          <div id="raw-list" class="raw-list"></div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span id="footer-note">Anyone with this link can browse. Only the PIN holder can start runs.</span>
+        <span class="hint" id="footer-date"></span>
+      </footer>
+    </div>
+
+    <dialog id="pin-dialog">
+      <form method="dialog" class="dialog-body">
+        <h2>Enter run PIN</h2>
+        <p>Only people with the PIN can start a run or change the schedule. It is saved in this browser only.</p>
+        <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" aria-label="Run PIN" />
+        <p class="dialog-error" id="pin-error" hidden></p>
+        <div class="dialog-actions">
+          <button value="cancel" class="ghost" type="submit">Cancel</button>
+          <button id="pin-save" value="ok" class="primary" type="submit">Unlock &amp; Run</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

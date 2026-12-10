@@ -1,0 +1,7 @@
+# Web app runtime
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+apscheduler>=3.10,<4.0
+
+# The pipeline scripts use only the standard library plus the Agent-Reach CLI,
+# which the Dockerfile installs separately from its upstream repository.
