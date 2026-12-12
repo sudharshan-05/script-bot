@@ -26,8 +26,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Agent-Reach is a uv tool, not a PyPI package. The pinned release keeps builds
 # repeatable; `agent-reach` lands on PATH and the scripts call it directly.
+# Agent-Reach drives X through cloakbrowser, a separate pip tool. Install it
+# into the same venv so the browser watcher can import it (sys.executable).
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
  && uv tool install "https://github.com/Panniantong/Agent-Reach/archive/refs/tags/v1.6.1.zip" \
+ && uv pip install --python "$(uv tool dir)/agent-reach/bin/python" "cloakbrowser==0.6.3" \
  && agent-reach version || true
 
 COPY app ./app
