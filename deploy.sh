@@ -33,8 +33,11 @@ docker build -t "$NAME" .
 
 echo "==> replacing container"
 docker rm -f "$NAME" >/dev/null 2>&1 || true
+# HOME lives on the volume so the Agent-Reach browser profile and its X login
+# survive every rebuild. Without it, /root/.agent-reach is lost on each deploy.
 docker run -d --name "$NAME" --restart unless-stopped \
   -p "$PORT:8000" \
+  -e HOME=/data/home \
   --env-file "$REPO/.env" \
   -v "$DATA_PATH:/data" \
   "$NAME" >/dev/null

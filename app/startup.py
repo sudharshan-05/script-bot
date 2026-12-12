@@ -21,6 +21,7 @@ import gzip
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import zipfile
@@ -79,6 +80,61 @@ def hydrate_agent_reach() -> None:
     log(f"restored {restored} file(s) into {CONFIG_HOME}")
 
 
+WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def strip_machine_paths() -> None:
+    """Drop a laptop's absolute paths from the hydrated Agent-Reach state.
+
+    session.json (cookies) works on any platform, but browser/state.json also
+    records the laptop's Chromium executable and Python launcher. On Linux
+    those paths do not exist, so every X call fails with NEED_SETUP. Removing
+    them makes Agent-Reach detect the container's own browser again.
+    """
+    browser_state = CONFIG_HOME / "browser" / "state.json"
+    removed: list[str] = []
+    if browser_state.exists():
+        try:
+            data = json.loads(browser_state.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = None
+        if isinstance(data, dict):
+            machine_keys = (
+                "executable", "launcher_python", "profile_backup", "started_at",
+                "running_backend", "opencli_context", "restored_cookies",
+                "fallback_reason", "pid", "port", "cdp_port",
+            )
+            for key in machine_keys:
+                if key in data:
+                    data.pop(key)
+                    removed.append(key)
+            for key, value in list(data.items()):
+                if isinstance(value, str) and WINDOWS_PATH.match(value):
+                    data.pop(key)
+                    removed.append(key)
+            browser_state.write_text(json.dumps(data), encoding="utf-8")
+
+    # The top-level state records skill links to other agents and owned paths;
+    # both are machine-specific and unused in the container.
+    root_state = CONFIG_HOME / "state.json"
+    if root_state.exists():
+        try:
+            root = json.loads(root_state.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            root = None
+        if isinstance(root, dict):
+            if root.pop("skill", None) is not None:
+                removed.append("skill")
+            owned = root.get("owned_paths")
+            if isinstance(owned, dict):
+                for key in list(owned):
+                    if WINDOWS_PATH.match(key) or "/" not in key:
+                        owned.pop(key, None)
+            root_state.write_text(json.dumps(root), encoding="utf-8")
+
+    log(f"machine-specific state removed: {', '.join(sorted(set(removed))) or 'none'}")
+
+
 def prepare_data_dir() -> None:
     for folder in (
         DATA_DIR / "data" / "raw",
@@ -109,6 +165,7 @@ def prepare_data_dir() -> None:
 def main() -> int:
     log("preparing cloud boot")
     hydrate_agent_reach()
+    strip_machine_paths()
     prepare_data_dir()
     if not os.environ.get("LLM_API_KEY"):
         log("warning: LLM_API_KEY is not set; triage and write will fail")
