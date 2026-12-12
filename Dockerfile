@@ -30,7 +30,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # into the same venv so the browser watcher can import it (sys.executable).
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \
  && uv tool install "https://github.com/Panniantong/Agent-Reach/archive/refs/tags/v1.6.1.zip" \
- && uv pip install --python "$(uv tool dir)/agent-reach/bin/python" "cloakbrowser==0.6.3" \
+ && uv pip install --python "$(uv tool dir)/agent-reach/bin/python" \
+      "cloakbrowser==0.6.3" "playwright==1.53.0" \
  && agent-reach version || true
 
 COPY app ./app
