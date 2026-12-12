@@ -559,8 +559,16 @@ def apply_schedule(enabled: bool) -> dict[str, Any]:
 # Parsing the generated markdown and JSON
 # --------------------------------------------------------------------------- #
 SCRIPT_HEADING = re.compile(r"(?m)^#\s*Script\s+(\d+)\s*[-–—]\s*(.+?)\s*$")
-# Beats appear as `**[HOOK - 70%]**` or as a list item `- **[HOOK 70%]**`.
-BEAT_LINE = re.compile(r"(?m)^\s*(?:[-*]\s+)?\*\*\[([^\]]+)\]\*\*\s*$")
+# Beats appear as `**[HOOK - 70%]**`, `**[HOOK 70%]**` under a list item, or
+# as plain bold `**HOOK (70%)**` / `**Beat 1 (70 -> 80%)**`.
+BEAT_LINE = re.compile(
+    r"(?m)^\s*(?:[-*]\s+)?\*\*(?:\[([^\]]+)\]|"
+    r"((?:HOOK|BEAT|PEAK|DIP|LANDING|CTA|PAYOFF)\b[^*]*))\*\*\s*$",
+    re.IGNORECASE,
+)
+LIST_MARKER = re.compile(r"^[-*•]\s+")
+SPOKEN_PREFIX = re.compile(r"^(?:spoken|voice\s?over|vo|narration)\s*:\s*", re.IGNORECASE)
+VISUAL_PREFIX = re.compile(r"^(?:visual|b-?roll|on[- ]screen|overlay|text)\s*:\s*", re.IGNORECASE)
 # "70->80%" and "60-80%" are ranges; "Peak 1 - 90%" is a label separator.
 RANGE_ARROW = re.compile(r"(\d+)\s*(?:->|→)\s*(\d+)\s*%")
 RANGE_TIGHT = re.compile(r"(\d+)[-–—](\d+)\s*%")
@@ -683,11 +691,12 @@ def _parse_beat_block(label_raw: str, content: str) -> dict[str, Any]:
         stripped = line.strip()
         if not stripped:
             continue
+        stripped = LIST_MARKER.sub("", stripped).strip()
         bracket = re.match(r"^\*?\[(.+)\]\*?$", stripped)
         if bracket:
-            visual_lines.append(bracket.group(1).strip())
+            visual_lines.append(VISUAL_PREFIX.sub("", bracket.group(1).strip()))
         else:
-            spoken_lines.append(stripped)
+            spoken_lines.append(SPOKEN_PREFIX.sub("", stripped))
     spoken = " ".join(" ".join(spoken_lines).split())
     spoken = re.sub(r"\*?\[[^\]]*\]\*?", "", spoken).strip()
     return {
@@ -713,6 +722,9 @@ def _alternate_hooks(extras: str) -> list[str]:
         value = plain.split(":", 1)[1].strip()
         for part in re.split(r"\s+/\s+|\s+\|\s+", value):
             cleaned = re.sub(r"^\d+[.)]\s*", "", part).strip().strip('"“”')
+            # Newer output puts the visual cue before the spoken hook.
+            cleaned = re.sub(r"^(?:\[[^\]]*\]\s*)+", "", cleaned).strip()
+            cleaned = re.sub(r"^(?:spoken|voiceover)\s*:\s*", "", cleaned, flags=re.I).strip()
             if cleaned and cleaned not in hooks:
                 hooks.append(cleaned)
     return hooks
@@ -745,7 +757,8 @@ def parse_scripts(text: str, brief: list[dict[str, Any]]) -> list[dict[str, Any]
         beat_matches = list(BEAT_LINE.finditer(script_block))
         for beat_index, beat in enumerate(beat_matches):
             beat_end = beat_matches[beat_index + 1].start() if beat_index + 1 < len(beat_matches) else len(script_block)
-            beats.append(_parse_beat_block(beat.group(1), script_block[beat.end() : beat_end]))
+            label = (beat.group(1) or beat.group(2) or "").strip()
+            beats.append(_parse_beat_block(label, script_block[beat.end() : beat_end]))
 
         extras = body[body.find("Extras:") :] if "Extras:" in body else ""
         alternates = _alternate_hooks(extras)
