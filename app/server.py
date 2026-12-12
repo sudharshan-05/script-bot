@@ -20,6 +20,7 @@ Local run:  uvicorn app.server:app --port 8000
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -40,6 +41,11 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+try:
+    from app import telegram_bot
+except ImportError:  # `python app/server.py` puts app/ on sys.path, not the root
+    import telegram_bot
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "app" / "static"
@@ -82,6 +88,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(me
 
 def setting(key: str, default: str | None = None) -> str | None:
     return os.environ.get(key) or default
+
+
+# Public https URL of this app; also the base for the Telegram webhook.
+PUBLIC_DASHBOARD_URL = (setting("PUBLIC_DASHBOARD_URL") or "").rstrip("/")
+telegram_mode = "disabled"
 
 
 # --------------------------------------------------------------------------- #
@@ -302,6 +313,165 @@ def start_run(options: dict[str, bool], trigger: str = "manual") -> tuple[bool, 
     thread = threading.Thread(target=_pipeline, args=(run_id, options), name=f"pipeline-{run_id}", daemon=True)
     thread.start()
     return True, f"Run {run_id} started"
+
+
+# --------------------------------------------------------------------------- #
+# Telegram commands (webhook in the cloud, long polling locally)
+# --------------------------------------------------------------------------- #
+def _dashboard_link() -> str:
+    return PUBLIC_DASHBOARD_URL or "the dashboard (PUBLIC_DASHBOARD_URL is not set)"
+
+
+def _load_delivery_module():
+    """Reuse the CLI delivery formatting so /latest matches the daily messages."""
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import run_daily
+
+    return run_daily
+
+
+def _latest_output_date() -> str | None:
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if (OUTPUT_DIR / f"{today}.md").exists():
+        return today
+    for row in available_dates():
+        if row["scripts"]:
+            return row["date"]
+    return None
+
+
+async def _send_latest_scripts(chat_id: str) -> None:
+    """Send today's saved scripts; no scraping and no new run."""
+    date_str = _latest_output_date()
+    if not date_str:
+        await telegram_bot.send_message(chat_id, "No scripts yet. Send /start and I will run the research now.")
+        return
+    try:
+        delivery = await asyncio.to_thread(_load_delivery_module)
+        messages = await asyncio.to_thread(delivery._build_messages, date_str)
+    except Exception as exc:  # noqa: BLE001 - the chat must always get an answer
+        log.exception("could not read latest scripts")
+        await telegram_bot.send_message(chat_id, f"Could not read the scripts for {date_str}: {exc}")
+        return
+    if not messages:
+        await telegram_bot.send_message(
+            chat_id, f"outputs/{date_str}.md has no scripts yet. Send /start to run the agent."
+        )
+        return
+    bot_token = setting("TELEGRAM_BOT_TOKEN") or ""
+    sent = 0
+    for message in messages:
+        for chunk in delivery.chunk_text(message, delivery.TELEGRAM_LIMIT)[: delivery.MAX_CHUNKS]:
+            await asyncio.to_thread(delivery.send_telegram, bot_token, chat_id, chunk)
+            sent += 1
+            await asyncio.sleep(0.3)
+    log.info("telegram /latest sent %s part(s) for %s to %s", sent, date_str, chat_id)
+
+
+async def handle_telegram_update(update: dict[str, Any]) -> None:
+    """Dispatch one Telegram update. Unauthorized chats get a fixed reply."""
+    message = update.get("message") or update.get("edited_message") or {}
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    text = (message.get("text") or "").strip()
+    if not text.startswith("/"):
+        return
+
+    # Telegram retries an update when the webhook is slow; never run twice.
+    if not telegram_bot.dedupe.first_seen(update.get("update_id")):
+        log.info("duplicate update_id %s ignored", update.get("update_id"))
+        return
+
+    command = text.split()[0].split("@")[0].lower()
+    if not telegram_bot.is_allowed_chat(chat_id):
+        log.warning("telegram %s from unauthorized chat %s", command, chat_id)
+        await telegram_bot.send_message(
+            chat_id if chat_id is not None else "0",
+            f"Unauthorized chat. Ask the owner to add your chat ID ({chat_id if chat_id is not None else 'unknown'}).",
+        )
+        return
+
+    chat_key = str(chat_id)
+    if command == "/start":
+        current = snapshot()
+        if current["running"]:
+            await telegram_bot.send_message(
+                chat_key,
+                f"⏳ A run is already active ({current['stage']}). Watch live: {_dashboard_link()}",
+            )
+            return
+        await telegram_bot.send_message(
+            chat_key,
+            f"🔍 Starting fresh tech & AI research now. Watch live: {_dashboard_link()}\n"
+            "I'll drop the Reel scripts here in ~4–5 minutes.",
+        )
+        started, detail = await asyncio.to_thread(
+            start_run,
+            {"force": True, "skip_collect": False, "send_telegram": True},
+            "telegram",
+        )
+        log.info("telegram /start from %s: %s (%s)", chat_key, "started" if started else "skipped", detail)
+        if not started:
+            await telegram_bot.send_message(chat_key, f"Could not start the run: {detail}")
+        return
+
+    if command == "/latest":
+        await _send_latest_scripts(chat_key)
+        return
+
+    if command == "/status":
+        current = snapshot()
+        if current["running"]:
+            state_text = f"running — {current['stage']} ({current['message']})"
+        elif current.get("stage") == "error":
+            state_text = f"idle (last run failed: {current.get('error')})"
+        else:
+            state_text = "idle"
+        last_date = next((row["date"] for row in available_dates() if row["scripts"]), None)
+        if not last_date and current.get("date"):
+            last_date = current["date"]
+        await telegram_bot.send_message(
+            chat_key,
+            f"Status: {state_text}\nLast run: {last_date or 'none yet'}\nDashboard: {_dashboard_link()}",
+        )
+        return
+
+
+_background_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _spawn(coro) -> None:
+    """Run a coroutine in the background and keep a strong reference to it."""
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def _start_telegram() -> asyncio.Task[Any] | None:
+    """Webhook when the dashboard has a public https URL, else long polling."""
+    global telegram_mode
+    if not setting("TELEGRAM_BOT_TOKEN"):
+        telegram_mode = "disabled"
+        log.info("Telegram listener: disabled (TELEGRAM_BOT_TOKEN is not set)")
+        return None
+    if PUBLIC_DASHBOARD_URL.startswith("https://"):
+        ok = await telegram_bot.set_webhook(
+            f"{PUBLIC_DASHBOARD_URL}/api/telegram/webhook", telegram_bot.webhook_secret()
+        )
+        if ok:
+            telegram_mode = "webhook"
+            log.info("Telegram listener: webhook -> %s/api/telegram/webhook", PUBLIC_DASHBOARD_URL)
+            return None
+        log.warning("Telegram webhook registration failed; falling back to polling")
+        await telegram_bot.delete_webhook()
+    else:
+        # A leftover webhook would swallow getUpdates, so clear it first.
+        await telegram_bot.delete_webhook()
+    telegram_mode = "polling"
+    log.info("Telegram listener: polling (PUBLIC_DASHBOARD_URL is not https)")
+    return asyncio.create_task(telegram_bot.poll_forever(handle_telegram_update), name="telegram-poll")
 
 
 # --------------------------------------------------------------------------- #
@@ -722,7 +892,14 @@ async def lifespan(_: FastAPI):
         if job:
             job.pause()
     log.info("data dir %s | schedule %s", DATA_DIR, scheduler_status())
+    poll_task = await _start_telegram()
     yield
+    if poll_task is not None:
+        poll_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await poll_task
+    for task in list(_background_tasks):
+        task.cancel()
     scheduler.shutdown(wait=False)
 
 
@@ -759,6 +936,12 @@ def api_status() -> dict[str, Any]:
     current["schedule"] = scheduler_status()
     current["data_dir"] = str(DATA_DIR)
     current["llm_configured"] = bool(setting("LLM_API_KEY"))
+    current["telegram"] = {
+        "enabled": bool(setting("TELEGRAM_BOT_TOKEN")),
+        "mode": telegram_mode,
+        "dashboard_url": PUBLIC_DASHBOARD_URL or None,
+        "allowed_chats": len(telegram_bot.allowed_chat_ids()),
+    }
     return current
 
 
@@ -818,6 +1001,28 @@ def api_run_start(payload: RunRequest, x_run_pin: str | None = Header(default=No
 def api_schedule(payload: ScheduleRequest, x_run_pin: str | None = Header(default=None)) -> dict[str, Any]:
     require_pin(x_run_pin)
     return apply_schedule(payload.enabled)
+
+
+@app.post("/api/telegram/webhook")
+async def api_telegram_webhook(
+    request: Request,
+    x_telegram_bot_api_secret_token: str | None = Header(
+        default=None, alias="X-Telegram-Bot-Api-Secret-Token"
+    ),
+) -> dict[str, bool]:
+    """Telegram's webhook: check the secret, answer at once, run in background."""
+    expected = telegram_bot.webhook_secret() if setting("TELEGRAM_BOT_TOKEN") else ""
+    if expected and (
+        not x_telegram_bot_api_secret_token
+        or not secrets.compare_digest(x_telegram_bot_api_secret_token, expected)
+    ):
+        raise HTTPException(status_code=403, detail="Invalid Telegram secret token")
+    try:
+        payload = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    _spawn(handle_telegram_update(payload))
+    return {"ok": True}
 
 
 if STATIC_DIR.exists():

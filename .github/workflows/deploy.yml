@@ -1,0 +1,45 @@
+name: Deploy to InstaBox
+
+# Runs deploy.sh on the VM after every push to main. The job skips cleanly
+# until the INSTABOX_API_KEY repository secret exists.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: reel-desk-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for INSTABOX_API_KEY
+        id: guard
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+        run: |
+          if [ -z "$INSTABOX_API_KEY" ]; then
+            echo "INSTABOX_API_KEY is not set; skipping deploy."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.guard.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        if: steps.guard.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run deploy.sh on the VM
+        if: steps.guard.outputs.ready == 'true'
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+        # The Docker build takes longer than the CLI's 60s default.
+        run: npx -y instabox@latest exec --timeout 600 reel-desk -- bash ~/reel-desk/deploy.sh

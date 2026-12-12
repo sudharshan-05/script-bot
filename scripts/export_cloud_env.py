@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the cloud environment block for Railway/Render.
+"""Print the cloud environment block for the InstaBox (or any Docker host).
 
 Reads your local ``.env`` and ``~/.agent-reach`` and prints every variable the
 container needs, including ``AGENT_REACH_CONFIG_B64``: a gzip + base64 bundle
@@ -46,6 +46,11 @@ ENV_KEYS = (
     "LLM_MODEL",
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_CHAT_ID",
+)
+# Optional keys copied as-is when they exist locally.
+OPTIONAL_KEYS = (
+    "TELEGRAM_CHAT_IDS",
+    "DISCORD_WEBHOOK_URL",
 )
 
 
@@ -97,8 +102,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"warning: no Agent-Reach files found under {CONFIG_HOME}", file=sys.stderr)
 
     lines = [
-        "# Cloud environment variables - paste into Railway (Variables -> Raw Editor)",
-        "# or Render (Environment). Do not commit this output anywhere.",
+        "# Cloud environment variables - save as ~/reel-desk/.env on the VM.",
+        "# Do not commit this output anywhere.",
         f"# Agent-Reach bundle: {len(included)} file(s), {len(bundle) / 1024:.1f} KB gzip, "
         f"{len(encoded) / 1024:.1f} KB base64",
     ]
@@ -111,8 +116,17 @@ def main(argv: list[str] | None = None) -> int:
 
     for key in ENV_KEYS:
         lines.append(f"{key}={display(values[key])}")
+    for key in OPTIONAL_KEYS:
+        value = os.environ.get(key) or dotenv.get(key, "")
+        if value:
+            lines.append(f"{key}={display(value)}")
+    # Command allowlist: explicit TELEGRAM_CHAT_IDS, else the delivery chat.
+    chat_ids = os.environ.get("TELEGRAM_CHAT_IDS") or dotenv.get("TELEGRAM_CHAT_IDS") or values["TELEGRAM_CHAT_ID"]
+    lines.append(f"TELEGRAM_CHAT_IDS={display(chat_ids)}")
     lines.append(f"APP_RUN_PIN={display(pin)}")
     lines.append("DATA_DIR=/data")
+    lines.append("# Set this after `instabox port publish` so the Telegram webhook registers:")
+    lines.append("PUBLIC_DASHBOARD_URL=")
     lines.append("# PORT is provided by the host; leave it unset.")
     lines.append(f"AGENT_REACH_CONFIG_B64={display(encoded)}")
 

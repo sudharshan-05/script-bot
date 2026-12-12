@@ -22,6 +22,12 @@ services:
         sync: false
       - key: TELEGRAM_CHAT_ID
         sync: false
+      - key: TELEGRAM_CHAT_IDS
+        sync: false
+      - key: PUBLIC_DASHBOARD_URL
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
       - key: APP_RUN_PIN
         sync: false
       - key: AGENT_REACH_CONFIG_B64
