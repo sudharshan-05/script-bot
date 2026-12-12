@@ -570,9 +570,10 @@ LIST_MARKER = re.compile(r"^[-*•]\s+")
 SPOKEN_PREFIX = re.compile(r"^(?:spoken|voice\s?over|vo|narration)\s*:\s*", re.IGNORECASE)
 VISUAL_PREFIX = re.compile(r"^(?:visual|b-?roll|on[- ]screen|overlay|text)\s*:\s*", re.IGNORECASE)
 # "70->80%" and "60-80%" are ranges; "Peak 1 - 90%" is a label separator.
+# The percent may sit inside brackets or parentheses: "HOOK (70%)".
 RANGE_ARROW = re.compile(r"(\d+)\s*(?:->|→)\s*(\d+)\s*%")
 RANGE_TIGHT = re.compile(r"(\d+)[-–—](\d+)\s*%")
-SINGLE_ENERGY = re.compile(r"(\d+)\s*%\s*$")
+SINGLE_ENERGY = re.compile(r"(\d+)\s*%\s*[)\]]?\s*$")
 STORY_HEADING = re.compile(r"(?m)^###\s+\d+\.\s+(.+?)\s*$")
 CATEGORY_HEADING = re.compile(r"(?m)^##\s+(.+?)\s*$")
 STOPWORDS = {
@@ -682,7 +683,7 @@ def _parse_beat_block(label_raw: str, content: str) -> dict[str, Any]:
             energy = low
             energy_label = f"{low}%"
             raw = raw[: single_match.start()]
-    name = raw.strip(" -–—:·")
+    name = raw.strip(" -–—:·([{")
 
     lines = content.splitlines()
     visual_lines = []
